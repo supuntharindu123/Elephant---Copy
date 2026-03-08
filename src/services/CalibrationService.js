@@ -1,7 +1,7 @@
-import { Accelerometer } from 'expo-sensors';
-import locationService from './locationService';
-import pillarService from './PillarService ';
-import esp32Service from './esp32Service';
+import { Accelerometer } from "expo-sensors";
+import locationService from "./locationService";
+import pillarService from "./PillarService";
+import esp32Service from "./esp32Service";
 
 class CalibrationService {
   constructor() {
@@ -14,23 +14,23 @@ class CalibrationService {
     this.waypointNumber = 0; // Initialize waypoint counter
     this.accelerometerSubscription = null;
     this.listeners = [];
-    
+
     // Real distance (accelerometer-based - actual path)
     this.realDistance = 0;
     this.lastTimestamp = null;
     this.baselineAccel = { x: 0, y: 0, z: 0 };
     this.lastAccel = { x: 0, y: 0, z: 0 }; // Previous reading for delta calculation
     this.isCalibrated = false;
-    
+
     // GPS-based straight distance (for comparison only)
     this.straightDistance = 0;
     this.startLocation = null;
     this.lastLocation = null;
-    
+
     // Walking parameters
     this.avgWalkingSpeed = 1.4; // m/s (typical walking speed)
     this.maxWalkingSpeed = 1.6; // m/s (normal to fast walking)
-    
+
     // Velocity tracking (3D vector for x, y, z axes)
     this.velocity = { x: 0, y: 0, z: 0 };
     this.velocityHistory = { x: [], y: [], z: [] };
@@ -46,7 +46,9 @@ class CalibrationService {
   addListener(callback) {
     this.listeners.push(callback);
     return () => {
-      this.listeners = this.listeners.filter((listener) => listener !== callback);
+      this.listeners = this.listeners.filter(
+        (listener) => listener !== callback,
+      );
     };
   }
 
@@ -64,10 +66,10 @@ class CalibrationService {
     // Calculate velocity magnitude from 3 axes
     const velocityMagnitude = Math.sqrt(
       this.velocity.x * this.velocity.x +
-      this.velocity.y * this.velocity.y +
-      this.velocity.z * this.velocity.z
+        this.velocity.y * this.velocity.y +
+        this.velocity.z * this.velocity.z,
     );
-    
+
     const status = {
       isCalibrating: this.isCalibrating,
       currentDistance: this.realDistance,
@@ -88,19 +90,21 @@ class CalibrationService {
    */
   async startCalibration(pillarId, distance = 1000) {
     if (this.isCalibrating) {
-      throw new Error('Calibration already in progress');
+      throw new Error("Calibration already in progress");
     }
 
     // Check if accelerometer is available
     const isAvailable = await Accelerometer.isAvailableAsync();
     if (!isAvailable) {
-      throw new Error('Accelerometer not available on this device. Please use a physical device, not simulator.');
+      throw new Error(
+        "Accelerometer not available on this device. Please use a physical device, not simulator.",
+      );
     }
 
     // Get pillar location
     const pillar = pillarService.getPillarById(pillarId);
     if (!pillar) {
-      throw new Error('Pillar not found');
+      throw new Error("Pillar not found");
     }
 
     this.selectedPillarId = pillarId;
@@ -119,13 +123,13 @@ class CalibrationService {
     // Check location permission
     const hasPermission = await locationService.requestPermissions();
     if (!hasPermission) {
-      throw new Error('Location permission required');
+      throw new Error("Location permission required");
     }
 
     // Get starting GPS location (for straight distance calculation only)
     this.startLocation = await locationService.getCurrentLocation();
     this.lastLocation = this.startLocation;
-    
+
     // Calibrate accelerometer baseline
     await this.calibrateBaseline();
 
@@ -138,7 +142,7 @@ class CalibrationService {
         this.processAccelerometer(data);
       }
     });
-    
+
     // Update GPS location periodically for straight distance
     this.startGPSTracking();
 
@@ -153,39 +157,43 @@ class CalibrationService {
       let samples = [];
       const sampleCount = 50;
       let timeoutId;
-      
+
       const subscription = Accelerometer.addListener((data) => {
         samples.push({ x: data.x, y: data.y, z: data.z });
-        
+
         if (samples.length >= sampleCount) {
           clearTimeout(timeoutId);
           subscription.remove();
-          
+
           // Calculate average (this includes gravity)
           this.baselineAccel = {
             x: samples.reduce((sum, s) => sum + s.x, 0) / sampleCount,
             y: samples.reduce((sum, s) => sum + s.y, 0) / sampleCount,
             z: samples.reduce((sum, s) => sum + s.z, 0) / sampleCount,
           };
-          
+
           const magnitude = Math.sqrt(
-            this.baselineAccel.x ** 2 + 
-            this.baselineAccel.y ** 2 + 
-            this.baselineAccel.z ** 2
+            this.baselineAccel.x ** 2 +
+              this.baselineAccel.y ** 2 +
+              this.baselineAccel.z ** 2,
           );
-          
+
           this.isCalibrated = true;
           this.lastTimestamp = Date.now(); // Initialize timestamp
           resolve();
         }
       });
-      
+
       Accelerometer.setUpdateInterval(20);
-      
+
       // Timeout after 5 seconds
       timeoutId = setTimeout(() => {
         subscription.remove();
-        reject(new Error('Baseline calibration timeout. Make sure accelerometer is working.'));
+        reject(
+          new Error(
+            "Baseline calibration timeout. Make sure accelerometer is working.",
+          ),
+        );
       }, 5000);
     });
   }
@@ -196,15 +204,15 @@ class CalibrationService {
   startGPSTracking() {
     locationService.watchLocation((location) => {
       if (!location || !this.isCalibrating || !this.startLocation) return;
-      
+
       // Calculate straight-line distance from start
       this.straightDistance = this.calculateHaversineDistance(
         this.startLocation.latitude,
         this.startLocation.longitude,
         location.latitude,
-        location.longitude
+        location.longitude,
       );
-      
+
       this.lastLocation = location;
       this.notifyListeners();
     }, 3000); // Update every 3 seconds
@@ -215,68 +223,68 @@ class CalibrationService {
    */
   processAccelerometer(data) {
     const now = Date.now();
-    
+
     if (!this.lastTimestamp) {
       this.lastTimestamp = now;
       return;
     }
 
     const dt = (now - this.lastTimestamp) / 1000; // seconds
-    
+
     // Skip if time jump is too large (app paused)
     if (dt > 0.5 || dt < 0.01) {
       this.lastTimestamp = now;
       return;
     }
-    
+
     // Calculate acceleration CHANGE (jerk/delta) from previous reading
     // This detects the periodic stepping motion better than absolute acceleration
     const deltaX = Math.abs(data.x - this.lastAccel.x);
     const deltaY = Math.abs(data.y - this.lastAccel.y);
     const deltaZ = Math.abs(data.z - this.lastAccel.z);
-    
+
     // Also remove gravity baseline for absolute acceleration
     const accelX = Math.abs(data.x - this.baselineAccel.x);
     const accelY = Math.abs(data.y - this.baselineAccel.y);
     const accelZ = Math.abs(data.z - this.baselineAccel.z);
-    
+
     // Lower threshold for delta (change) detection - walking creates small periodic changes
     const deltaThreshold = 0.03; // Very sensitive to acceleration changes
     const absThreshold = 0.05; // Threshold for absolute acceleration after baseline removal
-    
+
     // Movement detected if EITHER delta OR absolute acceleration exceeds threshold
-    const isMovingX = (deltaX > deltaThreshold) || (accelX > absThreshold);
-    const isMovingY = (deltaY > deltaThreshold) || (accelY > absThreshold);
-    const isMovingZ = (deltaZ > deltaThreshold) || (accelZ > absThreshold);
+    const isMovingX = deltaX > deltaThreshold || accelX > absThreshold;
+    const isMovingY = deltaY > deltaThreshold || accelY > absThreshold;
+    const isMovingZ = deltaZ > deltaThreshold || accelZ > absThreshold;
     const isMoving = isMovingX || isMovingY || isMovingZ;
-    
+
     // Store current reading for next delta calculation
     this.lastAccel.x = data.x;
     this.lastAccel.y = data.y;
     this.lastAccel.z = data.z;
-    
+
     // Detect if moving in ANY direction
     if (isMoving) {
       // Reset stationary counter
       this.stationaryCount = 0;
-      
+
       // Process each axis separately
-      const axes = ['x', 'y', 'z'];
+      const axes = ["x", "y", "z"];
       const accelComponents = { x: accelX, y: accelY, z: accelZ };
       const deltaComponents = { x: deltaX, y: deltaY, z: deltaZ };
       const axisThreshold = 0.02; // Very low threshold since we're using delta
-      
-      axes.forEach(axis => {
+
+      axes.forEach((axis) => {
         const accel = accelComponents[axis];
         const delta = deltaComponents[axis];
-        
+
         // Use BOTH delta and absolute acceleration for better detection
         // Delta catches periodic stepping, absolute catches sustained movement
         const combinedSignal = Math.max(delta * 1.2, accel); // Reduced weighting
-        
+
         // Map to estimated velocity - REDUCED by ~50% to fix 2x speed issue
         let estimatedVelocity = 0;
-        
+
         if (combinedSignal > axisThreshold) {
           if (combinedSignal < 0.08) {
             estimatedVelocity = 0.25; // Slow movement
@@ -288,78 +296,89 @@ class CalibrationService {
             estimatedVelocity = 0.7; // Very fast/running
           }
         }
-        
+
         // Use exponential moving average to smooth velocity
         const alpha = 0.4; // Increased for faster response
-        this.velocity[axis] = alpha * estimatedVelocity + (1 - alpha) * this.velocity[axis];
-        
+        this.velocity[axis] =
+          alpha * estimatedVelocity + (1 - alpha) * this.velocity[axis];
+
         // Store in history
         this.velocityHistory[axis].push(this.velocity[axis]);
         if (this.velocityHistory[axis].length > this.maxHistorySize) {
           this.velocityHistory[axis].shift();
         }
       });
-      
+
       // Calculate smoothed velocity for each axis
       const smoothedVelocity = {
-        x: this.velocityHistory.x.length > 0 ? 
-           this.velocityHistory.x.reduce((sum, v) => sum + v, 0) / this.velocityHistory.x.length : 0,
-        y: this.velocityHistory.y.length > 0 ? 
-           this.velocityHistory.y.reduce((sum, v) => sum + v, 0) / this.velocityHistory.y.length : 0,
-        z: this.velocityHistory.z.length > 0 ? 
-           this.velocityHistory.z.reduce((sum, v) => sum + v, 0) / this.velocityHistory.z.length : 0
+        x:
+          this.velocityHistory.x.length > 0
+            ? this.velocityHistory.x.reduce((sum, v) => sum + v, 0) /
+              this.velocityHistory.x.length
+            : 0,
+        y:
+          this.velocityHistory.y.length > 0
+            ? this.velocityHistory.y.reduce((sum, v) => sum + v, 0) /
+              this.velocityHistory.y.length
+            : 0,
+        z:
+          this.velocityHistory.z.length > 0
+            ? this.velocityHistory.z.reduce((sum, v) => sum + v, 0) /
+              this.velocityHistory.z.length
+            : 0,
       };
-      
+
       // Calculate total velocity magnitude from all 3 axes
       const totalVelocity = Math.sqrt(
         smoothedVelocity.x * smoothedVelocity.x +
-        smoothedVelocity.y * smoothedVelocity.y +
-        smoothedVelocity.z * smoothedVelocity.z
+          smoothedVelocity.y * smoothedVelocity.y +
+          smoothedVelocity.z * smoothedVelocity.z,
       );
-      
+
       // Clamp to realistic walking speed
       const clampedVelocity = Math.min(totalVelocity, this.maxWalkingSpeed);
-      
+
       // Calculate distance: d = v × t
       const distanceIncrement = clampedVelocity * dt;
-      
+
       // Only add positive distance
-      if (distanceIncrement > 0 && distanceIncrement < 0.5) { // Increased max per frame
+      if (distanceIncrement > 0 && distanceIncrement < 0.5) {
+        // Increased max per frame
         this.realDistance += distanceIncrement;
-        
+
         // Check if target distance reached
         if (this.realDistance >= this.targetDistance) {
           this.recordWaypoint();
           this.realDistance = 0; // Reset for next waypoint
         }
-        
+
         this.notifyListeners();
       }
     } else {
       // Stationary or very low movement
       this.stationaryCount++;
-      
+
       // Zero-velocity update (ZUPT): reset velocity when stationary
       if (this.stationaryCount >= this.stationaryThreshold) {
         // Decay all axis velocities
         this.velocity.x *= 0.3;
         this.velocity.y *= 0.3;
         this.velocity.z *= 0.3;
-        
+
         // Reset if all velocities are very low
         const totalVel = Math.sqrt(
           this.velocity.x * this.velocity.x +
-          this.velocity.y * this.velocity.y +
-          this.velocity.z * this.velocity.z
+            this.velocity.y * this.velocity.y +
+            this.velocity.z * this.velocity.z,
         );
-        
+
         if (totalVel < 0.1) {
           this.velocity = { x: 0, y: 0, z: 0 };
           this.velocityHistory = { x: [], y: [], z: [] };
         }
       }
     }
-    
+
     this.lastTimestamp = now;
   }
 
@@ -370,10 +389,10 @@ class CalibrationService {
     try {
       // Increment waypoint number
       this.waypointNumber++;
-      
+
       // Get current GPS location for waypoint coordinates
       const location = await locationService.getCurrentLocation();
-      
+
       if (!location) {
         return;
       }
@@ -383,7 +402,7 @@ class CalibrationService {
         this.pillarPosition.latitude,
         this.pillarPosition.longitude,
         location.latitude,
-        location.longitude
+        location.longitude,
       );
 
       const waypoint = {
@@ -408,14 +427,12 @@ class CalibrationService {
         location.latitude,
         location.longitude,
         distanceFromPillar,
-        waypoint.description
+        waypoint.description,
       );
-      
+
       // Update current pillar letter
       this.currentPillar = String.fromCharCode(65 + this.waypointNumber); // B, C, D, etc.
-      
-    } catch (error) {
-    }
+    } catch (error) {}
 
     this.notifyListeners();
   }
@@ -431,13 +448,13 @@ class CalibrationService {
       this.accelerometerSubscription.remove();
       this.accelerometerSubscription = null;
     }
-    
+
     // Stop GPS tracking
     locationService.stopWatching();
 
     const recordedCount = this.waypoints.length;
     this.notifyListeners();
-    
+
     return { waypointsRecorded: recordedCount, waypoints: this.waypoints };
   }
 
@@ -448,10 +465,10 @@ class CalibrationService {
     // Calculate velocity magnitude from 3 axes
     const velocityMagnitude = Math.sqrt(
       this.velocity.x * this.velocity.x +
-      this.velocity.y * this.velocity.y +
-      this.velocity.z * this.velocity.z
+        this.velocity.y * this.velocity.y +
+        this.velocity.z * this.velocity.z,
     );
-    
+
     return {
       isCalibrating: this.isCalibrating,
       realDistance: this.realDistance, // Actual path walked (accelerometer)
@@ -460,7 +477,10 @@ class CalibrationService {
       velocity: velocityMagnitude,
       waypointsRecorded: this.waypoints.length,
       selectedPillarId: this.selectedPillarId,
-      progress: this.targetDistance > 0 ? (this.realDistance / this.targetDistance) * 100 : 0,
+      progress:
+        this.targetDistance > 0
+          ? (this.realDistance / this.targetDistance) * 100
+          : 0,
       isCalibrated: this.isCalibrated,
     };
   }
@@ -484,15 +504,18 @@ class CalibrationService {
    */
   calculateHaversineDistance(lat1, lon1, lat2, lon2) {
     const R = 6371000; // Earth radius in meters
-    const dLat = (lat2 - lat1) * Math.PI / 180;
-    const dLon = (lon2 - lon1) * Math.PI / 180;
-    
-    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-              Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-              Math.sin(dLon / 2) * Math.sin(dLon / 2);
-    
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos((lat1 * Math.PI) / 180) *
+        Math.cos((lat2 * Math.PI) / 180) *
+        Math.sin(dLon / 2) *
+        Math.sin(dLon / 2);
+
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    
+
     return R * c;
   }
 

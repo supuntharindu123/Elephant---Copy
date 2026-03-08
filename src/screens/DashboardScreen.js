@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -8,26 +8,33 @@ import {
   Alert,
   TouchableOpacity,
   Platform,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
 
-import AlertCard from '../components/AlertCard';
-import DistancePanel from '../components/DistancePanel';
-import RiskIndicator from '../components/RiskIndicator';
+import AlertCard from "../components/AlertCard";
+import DistancePanel from "../components/DistancePanel";
+import RiskIndicator from "../components/RiskIndicator";
 
-import locationService from '../services/locationService';
-import esp32Service from '../services/esp32Service';
-import distanceService from '../services/distanceService';
-import pillarService from '../services/PillarService ';
-import calibrationService from '../services/CalibrationService ';
-import authService from '../services/authService';
-import notificationStorageService from '../services/notificationStorageService';
-import notificationSyncService from '../services/notificationSyncService';
-import { AuthContext } from '../context/AuthContext';
+import locationService from "../services/locationService";
+import esp32Service from "../services/esp32Service";
+import distanceService from "../services/distanceService";
+import pillarService from "../services/PillarService";
+import calibrationService from "../services/CalibrationService";
+import authService from "../services/authService";
+import notificationStorageService from "../services/notificationStorageService";
+import notificationSyncService from "../services/notificationSyncService";
+import { AuthContext } from "../context/AuthContext";
 import {
-  COLORS, FONTS, SPACING, RADIUS, SHADOWS, COMMON, moderateScale, SCREEN,
-} from '../theme';
+  COLORS,
+  FONTS,
+  SPACING,
+  RADIUS,
+  SHADOWS,
+  COMMON,
+  moderateScale,
+  SCREEN,
+} from "../theme";
 
 export default function DashboardScreen({ navigation }) {
   const [esp32Data, setEsp32Data] = useState(null);
@@ -49,7 +56,7 @@ export default function DashboardScreen({ navigation }) {
   const [esp32Distances, setEsp32Distances] = useState(null);
   const [elephantPillarName, setElephantPillarName] = useState(null);
   const [esp32Loading, setEsp32Loading] = useState(true);
-  
+
   const { user, userProfile } = React.useContext(AuthContext);
 
   // Mock user name (replace with actual logged-in user)
@@ -106,14 +113,22 @@ export default function DashboardScreen({ navigation }) {
 
     // Listen for distance updates
     const unsubscribeDistance = distanceService.addListener(
-      (dist, trainLoc, elephantLoc, nearest, trackDist, straightDist, pillars) => {
+      (
+        dist,
+        trainLoc,
+        elephantLoc,
+        nearest,
+        trackDist,
+        straightDist,
+        pillars,
+      ) => {
         setDistance(dist);
         setTrainLocation(trainLoc);
         setNearestPillar(nearest);
         setTrackDistance(trackDist);
         setStraightDistance(straightDist);
         setAllPillars(pillars || []);
-      }
+      },
     );
 
     loadStoredData();
@@ -145,7 +160,7 @@ export default function DashboardScreen({ navigation }) {
   const startGPSPolling = async () => {
     // CRITICAL: Send GPS to ESP32 every 5 seconds continuously
     // ONLY stop during calibration, continue in all other cases
-    
+
     // Start watching location and sending every 5 seconds
     locationService.watchLocation(async (location) => {
       // ONLY check calibration status - don't stop for any other reason
@@ -155,29 +170,29 @@ export default function DashboardScreen({ navigation }) {
 
       if (location) {
         setTrainLocation(location);
-        
+
         try {
           // Send GPS to ESP32 and get response
           const response = await pillarService.calculateDistances(
             location.latitude,
-            location.longitude
+            location.longitude,
           );
-          
+
           // Process ESP32 response - both elephant detected and not detected cases
-          if (response && response.status === 'success') {
+          if (response && response.status === "success") {
             const esp32Data = {
               elephantDetected: response.elephantDetected,
               elephantLocation: response.elephantLocation,
               distance: response.distance,
               status: response.status,
-              timestamp: new Date().toISOString()
+              timestamp: new Date().toISOString(),
             };
-            
+
             // CRITICAL: If no elephant detected, set elephantLeft flag to clear alarm
             if (response.elephantDetected === false) {
               esp32Data.elephantLeft = true;
             }
-            
+
             // Notify ESP32 service listeners
             esp32Service.processData(esp32Data);
           }
@@ -196,7 +211,7 @@ export default function DashboardScreen({ navigation }) {
       Alert.alert(
         "GPS Required",
         "GPS access is required to calculate train-elephant distances.",
-        [{ text: "OK" }]
+        [{ text: "OK" }],
       );
     }
   };
@@ -218,7 +233,7 @@ export default function DashboardScreen({ navigation }) {
       setUnsyncedCount(status.pendingCount);
       setSyncStatus(status);
     } catch (error) {
-      console.error('Error loading unsynced count:', error);
+      console.error("Error loading unsynced count:", error);
       setUnsyncedCount(0);
     }
   };
@@ -231,27 +246,30 @@ export default function DashboardScreen({ navigation }) {
         setPillarCount(status.pillarCount);
         setWaypointCount(status.waypointCount || 0);
       }
-    } catch (error) {
-    }
+    } catch (error) {}
   };
 
   const saveNotification = async (data) => {
     try {
       // Only save if elephant is detected and not already left
-      if (data.elephantDetected && !data.elephantLeft && data.elephantLocation) {
+      if (
+        data.elephantDetected &&
+        !data.elephantLeft &&
+        data.elephantLocation
+      ) {
         // Get the most current train number - refresh profile to ensure latest data
-        let trainNumber = userProfile?.trainNumber || '';
-        
+        let trainNumber = userProfile?.trainNumber || "";
+
         // If train number is empty, try to fetch it fresh from auth service
         if (!trainNumber && user?.uid) {
           try {
             const freshProfile = await authService.getUserProfile(user.uid);
-            trainNumber = freshProfile?.trainNumber || '';
+            trainNumber = freshProfile?.trainNumber || "";
           } catch (err) {
-            console.error('Error fetching fresh profile:', err);
+            console.error("Error fetching fresh profile:", err);
           }
         }
-        
+
         const notificationData = {
           elephantDetected: data.elephantDetected,
           elephantLeft: data.elephantLeft,
@@ -268,25 +286,29 @@ export default function DashboardScreen({ navigation }) {
         };
 
         // Get pillar identifier
-        const pillarIdentifier = data.elephantLocation?.pillarId || data.elephantLocation?.pillarName;
-        
+        const pillarIdentifier =
+          data.elephantLocation?.pillarId || data.elephantLocation?.pillarName;
+
         if (pillarIdentifier) {
           // Check if this pillar with current train already has a notification
-          const hasNotification = await notificationStorageService.hasNotificationFromPillar(
-            pillarIdentifier,
-            trainNumber
-          );
+          const hasNotification =
+            await notificationStorageService.hasNotificationFromPillar(
+              pillarIdentifier,
+              trainNumber,
+            );
 
           if (!hasNotification) {
             // Save first notification from this pillar with current train
-            await notificationStorageService.saveFirstNotification(notificationData);
+            await notificationStorageService.saveFirstNotification(
+              notificationData,
+            );
           }
         }
       }
 
       await loadUnsyncedCount();
     } catch (error) {
-      console.error('Error in saveNotification:', error);
+      console.error("Error in saveNotification:", error);
     }
   };
 
@@ -296,13 +318,12 @@ export default function DashboardScreen({ navigation }) {
     await loadStoredData();
     await loadUnsyncedCount();
     await loadESP32Status();
-    
+
     // Load pillars
     try {
       await pillarService.fetchPillars();
-    } catch (error) {
-    }
-    
+    } catch (error) {}
+
     setRefreshing(false);
   };
 
@@ -314,7 +335,7 @@ export default function DashboardScreen({ navigation }) {
 
     // Use ESP32 track distance for risk calculation
     const trackDistanceKm = esp32Distances?.track_km;
-    
+
     if (trackDistanceKm !== null && trackDistanceKm !== undefined) {
       if (trackDistanceKm < 1) return "critical";
       if (trackDistanceKm < 2) return "high";
@@ -333,17 +354,29 @@ export default function DashboardScreen({ navigation }) {
         style={styles.scrollView}
         contentContainerStyle={styles.contentContainer}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={COLORS.primary}
+          />
         }
         showsVerticalScrollIndicator={false}
       >
         {/* Calibration Banner */}
         {isCalibrationActive && (
           <View style={styles.calibrationBanner}>
-            <Ionicons name="construct" size={moderateScale(18)} color={COLORS.textInverse} />
+            <Ionicons
+              name="construct"
+              size={moderateScale(18)}
+              color={COLORS.textInverse}
+            />
             <View style={{ marginLeft: SPACING.sm }}>
-              <Text style={styles.calibrationText}>Calibration in Progress</Text>
-              <Text style={styles.calibrationSubtext}>Other processes temporarily paused</Text>
+              <Text style={styles.calibrationText}>
+                Calibration in Progress
+              </Text>
+              <Text style={styles.calibrationSubtext}>
+                Other processes temporarily paused
+              </Text>
             </View>
           </View>
         )}
@@ -354,7 +387,16 @@ export default function DashboardScreen({ navigation }) {
             <Text style={styles.greeting}>Hello,</Text>
             <Text style={styles.userName}>{userName}</Text>
             <Text style={styles.dateTime}>
-              {currentTime.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })} • {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              {currentTime.toLocaleDateString("en-US", {
+                weekday: "short",
+                month: "short",
+                day: "numeric",
+              })}{" "}
+              •{" "}
+              {currentTime.toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
             </Text>
           </View>
           <View style={[styles.gpsBadge, gpsEnabled && styles.gpsBadgeActive]}>
@@ -375,7 +417,11 @@ export default function DashboardScreen({ navigation }) {
         {/* ESP32 Loading */}
         {esp32Loading && (
           <View style={styles.loadingCard}>
-            <Ionicons name="radio-outline" size={moderateScale(24)} color={COLORS.info} />
+            <Ionicons
+              name="radio-outline"
+              size={moderateScale(24)}
+              color={COLORS.info}
+            />
             <View style={{ marginLeft: SPACING.md }}>
               <Text style={styles.loadingTitle}>Connecting to ESP32...</Text>
               <Text style={styles.loadingSubtext}>Waiting for response</Text>
@@ -384,46 +430,61 @@ export default function DashboardScreen({ navigation }) {
         )}
 
         {/* Distance Panel */}
-        {!esp32Loading && esp32Data?.elephantDetected && !esp32Data.elephantLeft && (
-          <DistancePanel
-            distance={distance}
-            trainLocation={trainLocation}
-            elephantLocation={esp32Data.elephantLocation}
-            gpsEnabled={gpsEnabled}
-            nearestPillar={nearestPillar}
-            trackDistance={trackDistance}
-            straightDistance={straightDistance}
-            esp32Distances={esp32Distances}
-            elephantPillarName={elephantPillarName}
-          />
-        )}
+        {!esp32Loading &&
+          esp32Data?.elephantDetected &&
+          !esp32Data.elephantLeft && (
+            <DistancePanel
+              distance={distance}
+              trainLocation={trainLocation}
+              elephantLocation={esp32Data.elephantLocation}
+              gpsEnabled={gpsEnabled}
+              nearestPillar={nearestPillar}
+              trackDistance={trackDistance}
+              straightDistance={straightDistance}
+              esp32Distances={esp32Distances}
+              elephantPillarName={elephantPillarName}
+            />
+          )}
 
         {/* Alert Card */}
         {!esp32Loading && (
-          <AlertCard esp32Data={esp32Data} distance={distance} elephantPillarName={elephantPillarName} />
+          <AlertCard
+            esp32Data={esp32Data}
+            distance={distance}
+            elephantPillarName={elephantPillarName}
+          />
         )}
 
         {/* System Info */}
         <View style={styles.infoCard}>
           <View style={styles.infoHeader}>
-            <Ionicons name="information-circle-outline" size={moderateScale(18)} color={COLORS.primary} />
+            <Ionicons
+              name="information-circle-outline"
+              size={moderateScale(18)}
+              color={COLORS.primary}
+            />
             <Text style={styles.infoTitle}>System Information</Text>
           </View>
           <View style={styles.infoDivider} />
 
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Last Update</Text>
-            <Text style={styles.infoValue}>{currentTime.toLocaleTimeString()}</Text>
+            <Text style={styles.infoValue}>
+              {currentTime.toLocaleTimeString()}
+            </Text>
           </View>
 
-          {trainLocation && trainLocation.latitude != null && trainLocation.longitude != null && (
-            <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>Train Location</Text>
-              <Text style={styles.infoValueMono}>
-                {Number(trainLocation.latitude).toFixed(6)}, {Number(trainLocation.longitude).toFixed(6)}
-              </Text>
-            </View>
-          )}
+          {trainLocation &&
+            trainLocation.latitude != null &&
+            trainLocation.longitude != null && (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Train Location</Text>
+                <Text style={styles.infoValueMono}>
+                  {Number(trainLocation.latitude).toFixed(6)},{" "}
+                  {Number(trainLocation.longitude).toFixed(6)}
+                </Text>
+              </View>
+            )}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -433,53 +494,107 @@ export default function DashboardScreen({ navigation }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   scrollView: { flex: 1 },
-  contentContainer: { padding: SPACING.base, paddingBottom: SPACING['2xl'] },
+  contentContainer: { padding: SPACING.base, paddingBottom: SPACING["2xl"] },
 
   // Calibration Banner
   calibrationBanner: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: COLORS.accent, padding: SPACING.base,
-    borderRadius: RADIUS.lg, marginBottom: SPACING.base,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.accent,
+    padding: SPACING.base,
+    borderRadius: RADIUS.lg,
+    marginBottom: SPACING.base,
     ...SHADOWS.colored(COLORS.accent),
   },
-  calibrationText: { color: COLORS.textInverse, fontSize: moderateScale(14), fontWeight: '700' },
-  calibrationSubtext: { color: 'rgba(255,255,255,0.8)', fontSize: moderateScale(11), marginTop: 2 },
+  calibrationText: {
+    color: COLORS.textInverse,
+    fontSize: moderateScale(14),
+    fontWeight: "700",
+  },
+  calibrationSubtext: {
+    color: "rgba(255,255,255,0.8)",
+    fontSize: moderateScale(11),
+    marginTop: 2,
+  },
 
   // Header
   header: {
-    ...COMMON.card, flexDirection: 'row', justifyContent: 'space-between',
-    alignItems: 'center', marginBottom: SPACING.base,
+    ...COMMON.card,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: SPACING.base,
   },
   headerLeft: { flex: 1 },
   greeting: { ...FONTS.body, color: COLORS.textTertiary },
-  userName: { fontSize: moderateScale(22), fontWeight: '800', color: COLORS.primary, letterSpacing: -0.3 },
+  userName: {
+    fontSize: moderateScale(22),
+    fontWeight: "800",
+    color: COLORS.primary,
+    letterSpacing: -0.3,
+  },
   dateTime: { ...FONTS.caption, marginTop: SPACING.xs },
   gpsBadge: {
-    flexDirection: 'row', alignItems: 'center', gap: SPACING.xs,
-    backgroundColor: COLORS.background, paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm, borderRadius: RADIUS.full,
-    borderWidth: 1, borderColor: COLORS.border,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.xs,
+    backgroundColor: COLORS.background,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
-  gpsBadgeActive: { backgroundColor: COLORS.success, borderColor: COLORS.success },
-  gpsText: { fontSize: moderateScale(12), fontWeight: '600', color: COLORS.textTertiary },
+  gpsBadgeActive: {
+    backgroundColor: COLORS.success,
+    borderColor: COLORS.success,
+  },
+  gpsText: {
+    fontSize: moderateScale(12),
+    fontWeight: "600",
+    color: COLORS.textTertiary,
+  },
   gpsTextActive: { color: COLORS.textInverse },
 
   // Loading Card
   loadingCard: {
-    ...COMMON.card, flexDirection: 'row', alignItems: 'center',
-    marginBottom: SPACING.base, borderWidth: 1.5, borderColor: COLORS.infoLight,
+    ...COMMON.card,
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: SPACING.base,
+    borderWidth: 1.5,
+    borderColor: COLORS.infoLight,
   },
-  loadingTitle: { fontSize: moderateScale(15), fontWeight: '600', color: COLORS.info },
-  loadingSubtext: { ...FONTS.caption, fontStyle: 'italic', marginTop: 2 },
+  loadingTitle: {
+    fontSize: moderateScale(15),
+    fontWeight: "600",
+    color: COLORS.info,
+  },
+  loadingSubtext: { ...FONTS.caption, fontStyle: "italic", marginTop: 2 },
 
   // Info Card
   infoCard: {
-    ...COMMON.card, marginTop: SPACING.sm,
+    ...COMMON.card,
+    marginTop: SPACING.sm,
   },
-  infoHeader: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, marginBottom: SPACING.md },
+  infoHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+    marginBottom: SPACING.md,
+  },
   infoTitle: { ...FONTS.h4, color: COLORS.primary },
-  infoDivider: { height: 1, backgroundColor: COLORS.divider, marginBottom: SPACING.md },
-  infoRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: SPACING.sm },
+  infoDivider: {
+    height: 1,
+    backgroundColor: COLORS.divider,
+    marginBottom: SPACING.md,
+  },
+  infoRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: SPACING.sm,
+  },
   infoLabel: { ...FONTS.body, color: COLORS.textTertiary },
   infoValue: { ...FONTS.bodyBold, color: COLORS.text },
   infoValueMono: { ...FONTS.mono, fontSize: moderateScale(12) },

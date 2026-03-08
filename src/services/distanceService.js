@@ -1,7 +1,7 @@
-import locationService from './locationService';
-import esp32Service from './esp32Service';
-import pillarService from './PillarService ';
-import calibrationService from './CalibrationService ';
+import locationService from "./locationService";
+import esp32Service from "./esp32Service";
+import pillarService from "./PillarService";
+import calibrationService from "./CalibrationService";
 
 class DistanceService {
   constructor() {
@@ -24,7 +24,9 @@ class DistanceService {
   addListener(callback) {
     this.listeners.push(callback);
     return () => {
-      this.listeners = this.listeners.filter((listener) => listener !== callback);
+      this.listeners = this.listeners.filter(
+        (listener) => listener !== callback,
+      );
     };
   }
 
@@ -33,16 +35,16 @@ class DistanceService {
    * Passes: distance, trainLocation, elephantLocation, nearestPillar, trackDistance, straightDistance, allPillars
    */
   notifyListeners() {
-    this.listeners.forEach((listener) => 
+    this.listeners.forEach((listener) =>
       listener(
-        this.distance, 
-        this.trainLocation, 
+        this.distance,
+        this.trainLocation,
         this.elephantLocation,
         this.nearestPillar,
         this.trackDistance,
         this.straightDistance,
-        this.allPillars
-      )
+        this.allPillars,
+      ),
     );
   }
 
@@ -51,7 +53,11 @@ class DistanceService {
    * @param {object} elephantLocation - Elephant GPS coordinates {latitude, longitude}
    */
   startCalculation(elephantLocation) {
-    if (!elephantLocation || !elephantLocation.latitude || !elephantLocation.longitude) {
+    if (
+      !elephantLocation ||
+      !elephantLocation.latitude ||
+      !elephantLocation.longitude
+    ) {
       return;
     }
 
@@ -121,15 +127,15 @@ class DistanceService {
     try {
       const response = await pillarService.calculateDistances(
         this.trainLocation.latitude,
-        this.trainLocation.longitude
+        this.trainLocation.longitude,
       );
 
-      if (response.status === 'success') {
+      if (response.status === "success") {
         this.nearestPillar = response.nearestPillar;
         this.trackDistance = response.nearestPillar?.trackDistance;
         this.straightDistance = response.nearestPillar?.straightDistance;
         this.allPillars = response.allPillars || [];
-        
+
         // Process ESP32 response data for dashboard
         if (response.elephantDetected && response.distance) {
           // Create esp32Data object with the distance info
@@ -137,9 +143,9 @@ class DistanceService {
             elephantDetected: response.elephantDetected,
             elephantLocation: response.elephantLocation,
             distance: response.distance,
-            status: response.status
+            status: response.status,
           };
-          
+
           // Notify ESP32 service to update listeners with distance data
           esp32Service.processData(esp32Data);
         } else if (response.elephantDetected === false) {
@@ -148,18 +154,18 @@ class DistanceService {
             elephantDetected: false,
             elephantLeft: true,
             message: response.message || "No elephant detected",
-            status: response.status
+            status: response.status,
           };
-          
+
           // Notify ESP32 service to clear elephant data
           esp32Service.processData(esp32Data);
         }
-        
+
         this.notifyListeners();
       }
     } catch (error) {
       // Silently handle "no pillars" error - it's expected when pillars haven't been added yet
-      if (error.message && error.message.includes('No pillars found')) {
+      if (error.message && error.message.includes("No pillars found")) {
         // Don't log this error - it's normal when no pillars exist
         return;
       }

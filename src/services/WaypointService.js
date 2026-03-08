@@ -1,8 +1,8 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import esp32Service from './esp32Service';
-import pillarService from './PillarService ';
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import esp32Service from "./esp32Service";
+import pillarService from "./PillarService ";
 
-const WAYPOINTS_KEY = 'waypoints_data';
+const WAYPOINTS_KEY = "waypoints_data";
 
 class WaypointService {
   constructor() {
@@ -17,7 +17,9 @@ class WaypointService {
   addListener(callback) {
     this.listeners.push(callback);
     return () => {
-      this.listeners = this.listeners.filter((listener) => listener !== callback);
+      this.listeners = this.listeners.filter(
+        (listener) => listener !== callback,
+      );
     };
   }
 
@@ -36,15 +38,15 @@ class WaypointService {
     try {
       const ip = await pillarService.getESP32IP();
       const response = await esp32Service.getWaypoints(ip);
-      
-      if (response.status === 'success') {
+
+      if (response.status === "success") {
         this.waypoints = response.waypoints;
         await this.storeWaypoints(this.waypoints);
         this.notifyListeners();
         return this.waypoints;
       }
-      
-      throw new Error('Failed to fetch waypoints');
+
+      throw new Error("Failed to fetch waypoints");
     } catch (error) {
       // Load from local storage if fetch fails
       return await this.loadStoredWaypoints();
@@ -58,8 +60,7 @@ class WaypointService {
   async storeWaypoints(waypoints) {
     try {
       await AsyncStorage.setItem(WAYPOINTS_KEY, JSON.stringify(waypoints));
-    } catch (error) {
-    }
+    } catch (error) {}
   }
 
   /**
@@ -94,7 +95,7 @@ class WaypointService {
    * @param {string} pillarId - Pillar ID
    */
   getWaypointsByPillar(pillarId) {
-    return this.waypoints.filter(w => w.pillarId === pillarId);
+    return this.waypoints.filter((w) => w.pillarId === pillarId);
   }
 
   /**
@@ -107,13 +108,13 @@ class WaypointService {
     try {
       const ip = await pillarService.getESP32IP();
       const response = await esp32Service.bulkImport(ip, data);
-      
-      if (response.status === 'success') {
+
+      if (response.status === "success") {
         // Refresh pillars and waypoints after import
         await pillarService.fetchPillars();
         await this.fetchWaypoints();
       }
-      
+
       return response;
     } catch (error) {
       throw error;
@@ -126,33 +127,33 @@ class WaypointService {
    * @returns {array} Parsed data array
    */
   parseCSV(csvText) {
-    const lines = csvText.trim().split('\n');
+    const lines = csvText.trim().split("\n");
     const data = [];
-    
+
     // Skip header row
     for (let i = 1; i < lines.length; i++) {
       const line = lines[i].trim();
       if (!line) continue;
-      
-      const parts = line.split(',').map(p => p.trim());
-      
+
+      const parts = line.split(",").map((p) => p.trim());
+
       if (parts.length >= 4) {
         const row = {
           index: parseInt(parts[0]) || 0,
           trackPathId: parseInt(parts[1]) || 1,
           latitude: parseFloat(parts[2]),
           longitude: parseFloat(parts[3]),
-          pillerName: parts[4] || '',
+          pillerName: parts[4] || "",
           front: parts[5] ? parseInt(parts[5]) : -1,
           frontTotal: parts[6] ? parseInt(parts[6]) : 0,
           back: parts[7] ? parseInt(parts[7]) : -1,
           backTotal: parts[8] ? parseInt(parts[8]) : 0,
         };
-        
+
         data.push(row);
       }
     }
-    
+
     return data;
   }
 
@@ -162,36 +163,36 @@ class WaypointService {
    * @returns {array} Parsed data array
    */
   parseSpreadsheet(text) {
-    const lines = text.trim().split('\n');
+    const lines = text.trim().split("\n");
     const data = [];
-    
+
     // Detect separator (tab or comma)
-    const separator = lines[0].includes('\t') ? '\t' : ',';
-    
+    const separator = lines[0].includes("\t") ? "\t" : ",";
+
     // Skip header row
     for (let i = 1; i < lines.length; i++) {
       const line = lines[i].trim();
       if (!line) continue;
-      
-      const parts = line.split(separator).map(p => p.trim());
-      
+
+      const parts = line.split(separator).map((p) => p.trim());
+
       if (parts.length >= 4) {
         const row = {
           index: parseInt(parts[0]) || 0,
           trackPathId: parseInt(parts[1]) || 1,
           latitude: parseFloat(parts[2]),
           longitude: parseFloat(parts[3]),
-          pillerName: parts[4] || '',
+          pillerName: parts[4] || "",
           front: parts[5] ? parseInt(parts[5]) : -1,
           frontTotal: parts[6] ? parseInt(parts[6]) : 0,
           back: parts[7] ? parseInt(parts[7]) : -1,
           backTotal: parts[8] ? parseInt(parts[8]) : 0,
         };
-        
+
         data.push(row);
       }
     }
-    
+
     return data;
   }
 
@@ -206,7 +207,7 @@ class WaypointService {
         trackPathId: 1,
         latitude: 6.9271,
         longitude: 79.8612,
-        pillerName: 'Pillar A',
+        pillerName: "Pillar A",
         front: -1,
         frontTotal: 0,
         back: -1,
@@ -217,7 +218,7 @@ class WaypointService {
         trackPathId: 1,
         latitude: 6.9275,
         longitude: 79.8615,
-        pillerName: '',
+        pillerName: "",
         front: 500,
         frontTotal: 500,
         back: -1,
@@ -226,9 +227,9 @@ class WaypointService {
       {
         index: 3,
         trackPathId: 1,
-        latitude: 6.9280,
-        longitude: 79.8620,
-        pillerName: 'Pillar B',
+        latitude: 6.928,
+        longitude: 79.862,
+        pillerName: "Pillar B",
         front: -1,
         frontTotal: 0,
         back: -1,
@@ -239,7 +240,7 @@ class WaypointService {
         trackPathId: 1,
         latitude: 6.9285,
         longitude: 79.8625,
-        pillerName: '',
+        pillerName: "",
         front: -1,
         frontTotal: 0,
         back: 300,
@@ -256,11 +257,11 @@ class WaypointService {
     try {
       const ip = await pillarService.getESP32IP();
       const response = await esp32Service.deleteWaypoint(ip, waypointId);
-      
-      if (response.status === 'success') {
+
+      if (response.status === "success") {
         await this.fetchWaypoints();
       }
-      
+
       return response;
     } catch (error) {
       throw error;
