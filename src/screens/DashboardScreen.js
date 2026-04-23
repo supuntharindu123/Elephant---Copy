@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   Alert,
   TouchableOpacity,
   Platform,
+  Vibration,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -16,15 +17,17 @@ import AlertCard from "../components/AlertCard";
 import DistancePanel from "../components/DistancePanel";
 import RiskIndicator from "../components/RiskIndicator";
 
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
 import locationService from "../services/locationService";
 import esp32Service from "../services/esp32Service";
 import distanceService from "../services/distanceService";
-import pillarService from "../services/PillarService";
-import calibrationService from "../services/CalibrationService";
 import authService from "../services/authService";
 import notificationStorageService from "../services/notificationStorageService";
 import notificationSyncService from "../services/notificationSyncService";
 import { AuthContext } from "../context/AuthContext";
+
+const ESP32_IP_KEY = "esp32_ip";
 import {
   COLORS,
   FONTS,
@@ -40,22 +43,21 @@ export default function DashboardScreen({ navigation }) {
   const [esp32Data, setEsp32Data] = useState(null);
   const [distance, setDistance] = useState(null);
   const [trainLocation, setTrainLocation] = useState(null);
-  const [nearestPillar, setNearestPillar] = useState(null);
-  const [trackDistance, setTrackDistance] = useState(null);
-  const [straightDistance, setStraightDistance] = useState(null);
-  const [allPillars, setAllPillars] = useState([]);
-  const [isCalibrationActive, setIsCalibrationActive] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [gpsEnabled, setGpsEnabled] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [unsyncedCount, setUnsyncedCount] = useState(0);
   const [syncStatus, setSyncStatus] = useState(null);
   const [esp32Status, setEsp32Status] = useState(null);
-  const [pillarCount, setPillarCount] = useState(0);
-  const [waypointCount, setWaypointCount] = useState(0);
   const [esp32Distances, setEsp32Distances] = useState(null);
   const [elephantPillarName, setElephantPillarName] = useState(null);
   const [esp32Loading, setEsp32Loading] = useState(true);
+
+  const [esp32Connected, setEsp32Connected] = useState(false);
+  const [consecutiveFailures, setConsecutiveFailures] = useState(0);
+
+  const gpsIntervalRef = useRef(null);
+  const consecutiveFailuresRef = useRef(0);
 
   const { user, userProfile } = React.useContext(AuthContext);
 
@@ -67,36 +69,22 @@ export default function DashboardScreen({ navigation }) {
     const clockInterval = startClock();
     loadUnsyncedCount();
 
-    // Listen for calibration status changes
-    const calibrationListener = (data) => {
-      const isActive = calibrationService.isCalibrationActive();
-      setIsCalibrationActive(isActive);
-    };
-
-    calibrationService.addListener(calibrationListener);
-
-    // Check initial calibration state
-    setIsCalibrationActive(calibrationService.isCalibrationActive());
-
     // Start sending GPS to ESP32 immediately (background polling)
     startGPSPolling();
 
     // Listen for ESP32 incoming data
     const unsubscribeESP32 = esp32Service.addListener(async (data) => {
       setEsp32Data(data);
-      setEsp32Loading(false); // ESP32 has responded
+      setEsp32Loading(false);
 
-      // Store ESP32 distance calculations
       if (data.distance) {
         setEsp32Distances(data.distance);
       }
 
-      // Store elephant pillar name
       if (data.elephantLocation && data.elephantLocation.pillarName) {
         setElephantPillarName(data.elephantLocation.pillarName);
       }
 
-      // Save notification to local storage and sync
       await saveNotification(data);
 
       if (data.elephantDetected && data.elephantLocation) {
@@ -104,7 +92,6 @@ export default function DashboardScreen({ navigation }) {
       }
 
       if (data.elephantLeft) {
-        // Clear UI data but don't stop communication with ESP32
         setDistance(null);
         setEsp32Distances(null);
         setElephantPillarName(null);
@@ -113,21 +100,9 @@ export default function DashboardScreen({ navigation }) {
 
     // Listen for distance updates
     const unsubscribeDistance = distanceService.addListener(
-      (
-        dist,
-        trainLoc,
-        elephantLoc,
-        nearest,
-        trackDist,
-        straightDist,
-        pillars,
-      ) => {
+      (dist, trainLoc, elephantLoc) => {
         setDistance(dist);
         setTrainLocation(trainLoc);
-        setNearestPillar(nearest);
-        setTrackDistance(trackDist);
-        setStraightDistance(straightDist);
-        setAllPillars(pillars || []);
       },
     );
 
@@ -136,9 +111,8 @@ export default function DashboardScreen({ navigation }) {
     return () => {
       unsubscribeESP32();
       unsubscribeDistance();
-      calibrationService.removeListener(calibrationListener);
       distanceService.stopCalculation();
-      locationService.stopWatching();
+      if (gpsIntervalRef.current) clearInterval(gpsIntervalRef.current);
       clearInterval(clockInterval);
     };
   }, []);
@@ -157,50 +131,92 @@ export default function DashboardScreen({ navigation }) {
     return interval;
   };
 
-  const startGPSPolling = async () => {
-    // CRITICAL: Send GPS to ESP32 every 5 seconds continuously
-    // ONLY stop during calibration, continue in all other cases
+  const getESP32IP = async () => {
+    const stored = await AsyncStorage.getItem(ESP32_IP_KEY);
+    return stored || "192.168.4.1";
+  };
 
-    // Start watching location and sending every 5 seconds
-    locationService.watchLocation(async (location) => {
-      // ONLY check calibration status - don't stop for any other reason
-      if (calibrationService.isCalibrationActive()) {
-        return; // Skip GPS sending during calibration only
+  const startGPSPolling = async () => {
+    const pollLocation = async () => {
+      const location = await locationService.getCurrentLocation();
+      if (!location) return;
+
+      // Validate GPS coordinates before sending
+      const { latitude, longitude, accuracy } = location;
+      if (
+        latitude == null || longitude == null ||
+        latitude === 0 || longitude === 0 ||
+        latitude < -90 || latitude > 90 ||
+        longitude < -180 || longitude > 180 ||
+        isNaN(latitude) || isNaN(longitude)
+      ) {
+        return; // skip invalid GPS reading
       }
 
-      if (location) {
-        setTrainLocation(location);
+      setTrainLocation(location);
 
-        try {
-          // Send GPS to ESP32 and get response
-          const response = await pillarService.calculateDistances(
-            location.latitude,
-            location.longitude,
-          );
+      // Update distanceService with fresh phone GPS for Haversine calculation
+      distanceService.updateTrainLocation(location);
 
-          // Process ESP32 response - both elephant detected and not detected cases
-          if (response && response.status === "success") {
-            const esp32Data = {
-              elephantDetected: response.elephantDetected,
-              elephantLocation: response.elephantLocation,
-              distance: response.distance,
-              status: response.status,
-              timestamp: new Date().toISOString(),
-            };
+      try {
+        const ip = await getESP32IP();
+        const response = await esp32Service.sendGPS(
+          ip,
+          latitude,
+          longitude,
+          accuracy,
+        );
 
-            // CRITICAL: If no elephant detected, set elephantLeft flag to clear alarm
-            if (response.elephantDetected === false) {
-              esp32Data.elephantLeft = true;
+        if (response && response.status === "success") {
+          // Reset failure counter on success
+          consecutiveFailuresRef.current = 0;
+          setConsecutiveFailures(0);
+          setEsp32Connected(true);
+
+          // Validate response has expected fields
+          const esp32Data = {
+            elephantDetected: response.elephantDetected === true,
+            elephantLocation: response.elephantLocation || null,
+            distance: response.distance || null,
+            riskLevel: response.riskLevel || "none",
+            status: response.status,
+            timestamp: new Date().toISOString(),
+          };
+
+          // Validate elephant location GPS if present
+          if (esp32Data.elephantLocation) {
+            const eLat = esp32Data.elephantLocation.lat ?? esp32Data.elephantLocation.latitude;
+            const eLon = esp32Data.elephantLocation.lon ?? esp32Data.elephantLocation.longitude;
+            if (!eLat || !eLon || eLat === 0 || eLon === 0 ||
+                eLat < -90 || eLat > 90 || eLon < -180 || eLon > 180) {
+              esp32Data.elephantLocation = null;
+              esp32Data.elephantDetected = false;
             }
-
-            // Notify ESP32 service listeners
-            esp32Service.processData(esp32Data);
           }
-        } catch (error) {
-          // Continue polling even if there's an error
+
+          if (response.elephantDetected === false) {
+            esp32Data.elephantLeft = true;
+          }
+
+          // Vibrate phone when risk is high
+          if (response.riskLevel === "high") {
+            Vibration.vibrate([0, 500, 200, 500]);
+          }
+
+          esp32Service.processData(esp32Data);
+        }
+      } catch (error) {
+        // Track consecutive failures
+        consecutiveFailuresRef.current += 1;
+        setConsecutiveFailures(consecutiveFailuresRef.current);
+        if (consecutiveFailuresRef.current >= 3) {
+          setEsp32Connected(false);
         }
       }
-    }, 5000); // Every 5 seconds - ALWAYS (except during calibration)
+    };
+
+    pollLocation();
+    gpsIntervalRef.current = setInterval(pollLocation, 5000);
   };
 
   const initializeGPS = async () => {
@@ -240,12 +256,9 @@ export default function DashboardScreen({ navigation }) {
 
   const loadESP32Status = async () => {
     try {
-      const status = await esp32Service.checkStatus();
+      const ip = await getESP32IP();
+      const status = await esp32Service.getStatus(ip);
       setEsp32Status(status);
-      if (status && status.pillarCount !== undefined) {
-        setPillarCount(status.pillarCount);
-        setWaypointCount(status.waypointCount || 0);
-      }
     } catch (error) {}
   };
 
@@ -318,32 +331,19 @@ export default function DashboardScreen({ navigation }) {
     await loadStoredData();
     await loadUnsyncedCount();
     await loadESP32Status();
-
-    // Load pillars
-    try {
-      await pillarService.fetchPillars();
-    } catch (error) {}
-
     setRefreshing(false);
   };
 
-  // Risk calculation - use ESP32 track distance
+  // Risk calculation - use ESP32 risk level directly
   const getRiskLevel = () => {
     if (!esp32Data) return null;
 
     if (esp32Data.elephantLeft) return "none";
 
-    // Use ESP32 track distance for risk calculation
-    const trackDistanceKm = esp32Distances?.track_km;
+    // Use risk level calculated by ESP32 (based on distance + behavior + group)
+    if (esp32Data.riskLevel) return esp32Data.riskLevel;
 
-    if (trackDistanceKm !== null && trackDistanceKm !== undefined) {
-      if (trackDistanceKm < 1) return "critical";
-      if (trackDistanceKm < 2) return "high";
-      if (trackDistanceKm < 7) return "medium";
-      return "low";
-    }
-
-    return esp32Data.riskLevel || "low";
+    return null;
   };
 
   const riskLevel = getRiskLevel();
@@ -362,25 +362,6 @@ export default function DashboardScreen({ navigation }) {
         }
         showsVerticalScrollIndicator={false}
       >
-        {/* Calibration Banner */}
-        {isCalibrationActive && (
-          <View style={styles.calibrationBanner}>
-            <Ionicons
-              name="construct"
-              size={moderateScale(18)}
-              color={COLORS.textInverse}
-            />
-            <View style={{ marginLeft: SPACING.sm }}>
-              <Text style={styles.calibrationText}>
-                Calibration in Progress
-              </Text>
-              <Text style={styles.calibrationSubtext}>
-                Other processes temporarily paused
-              </Text>
-            </View>
-          </View>
-        )}
-
         {/* Header Card */}
         <View style={styles.header}>
           <View style={styles.headerLeft}>
@@ -438,11 +419,9 @@ export default function DashboardScreen({ navigation }) {
               trainLocation={trainLocation}
               elephantLocation={esp32Data.elephantLocation}
               gpsEnabled={gpsEnabled}
-              nearestPillar={nearestPillar}
-              trackDistance={trackDistance}
-              straightDistance={straightDistance}
               esp32Distances={esp32Distances}
               elephantPillarName={elephantPillarName}
+              esp32Connected={esp32Connected}
             />
           )}
 
@@ -495,27 +474,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   scrollView: { flex: 1 },
   contentContainer: { padding: SPACING.base, paddingBottom: SPACING["2xl"] },
-
-  // Calibration Banner
-  calibrationBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: COLORS.accent,
-    padding: SPACING.base,
-    borderRadius: RADIUS.lg,
-    marginBottom: SPACING.base,
-    ...SHADOWS.colored(COLORS.accent),
-  },
-  calibrationText: {
-    color: COLORS.textInverse,
-    fontSize: moderateScale(14),
-    fontWeight: "700",
-  },
-  calibrationSubtext: {
-    color: "rgba(255,255,255,0.8)",
-    fontSize: moderateScale(11),
-    marginTop: 2,
-  },
 
   // Header
   header: {

@@ -7,7 +7,7 @@ class LocationService {
   }
 
   /**
-   * Request location permissions
+   * Request location permissions and ensure GPS hardware is enabled
    */
   async requestPermissions() {
     try {
@@ -15,6 +15,14 @@ class LocationService {
       if (status !== 'granted') {
         throw new Error('Location permission not granted');
       }
+
+      // Check if GPS/Location Services are enabled on the device
+      const enabled = await Location.hasServicesEnabledAsync();
+      if (!enabled) {
+        // Prompt user to turn on Location Services (shows system dialog on Android)
+        await Location.enableNetworkProviderAsync();
+      }
+
       return true;
     } catch (error) {
       return false;
@@ -22,7 +30,7 @@ class LocationService {
   }
 
   /**
-   * Get current location once
+   * Get current location once (highest accuracy, filters bad readings)
    */
   async getCurrentLocation() {
     try {
@@ -32,12 +40,22 @@ class LocationService {
       }
 
       const location = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
+        accuracy: Location.Accuracy.BestForNavigation,
+        maximumAge: 5000,
       });
+
+      const accuracy = location.coords.accuracy; // meters
+
+      // Reject readings with error radius > 50m
+      if (accuracy && accuracy > 50) {
+        // Return last known good location if available
+        return this.currentLocation;
+      }
 
       this.currentLocation = {
         latitude: location.coords.latitude,
         longitude: location.coords.longitude,
+        accuracy: accuracy,
         timestamp: location.timestamp,
       };
 
@@ -63,7 +81,7 @@ class LocationService {
       // watchPositionAsync returns a Promise that resolves to a subscription
       const subscription = await Location.watchPositionAsync(
         {
-          accuracy: Location.Accuracy.High,
+          accuracy: Location.Accuracy.BestForNavigation,
           timeInterval: interval,
           distanceInterval: 0, // Update even without movement
         },
@@ -71,6 +89,7 @@ class LocationService {
           this.currentLocation = {
             latitude: location.coords.latitude,
             longitude: location.coords.longitude,
+            accuracy: location.coords.accuracy,
             timestamp: location.timestamp,
           };
           callback(this.currentLocation);

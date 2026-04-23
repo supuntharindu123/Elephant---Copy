@@ -1,34 +1,50 @@
-import React, { useContext } from 'react';
-import { NavigationContainer } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { StatusBar } from 'expo-status-bar';
-import { ActivityIndicator, View, StyleSheet, Platform, Text } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useContext } from "react";
+import { NavigationContainer } from "@react-navigation/native";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import { StatusBar } from "expo-status-bar";
+import {
+  ActivityIndicator,
+  View,
+  StyleSheet,
+  Platform,
+  Text,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 
-import LoginScreen from './src/screens/LoginScreen';
-import DashboardScreen from './src/screens/DashboardScreen';
-import ProfileScreen from './src/screens/ProfileScreen';
-import CalibrationScreen from './src/screens/CalibrationScreen';
-import FirstAlertsScreen from './src/screens/FirstAlertsScreen';
-import { AuthContext, AuthProvider } from './src/context/AuthContext';
+import LoginScreen from "./src/screens/LoginScreen";
+import DashboardScreen from "./src/screens/DashboardScreen";
+import ProfileScreen from "./src/screens/ProfileScreen";
+import FirstAlertsScreen from "./src/screens/FirstAlertsScreen";
+import ESP32Screen from "./src/screens/ESP32Screen";
+import { AuthContext, AuthProvider } from "./src/context/AuthContext";
 import { Audio } from "expo-av";
-import notificationSyncService from './src/services/notificationSyncService';
-import { COLORS, SHADOWS, moderateScale, SPACING, RADIUS, FONTS } from './src/theme';
+import notificationSyncService from "./src/services/notificationSyncService";
+import {
+  COLORS,
+  SHADOWS,
+  moderateScale,
+  SPACING,
+  RADIUS,
+  FONTS,
+} from "./src/theme";
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
 const TAB_ICON = {
-  Dashboard: { focused: 'shield-checkmark', unfocused: 'shield-checkmark-outline' },
-  Alerts: { focused: 'notifications', unfocused: 'notifications-outline' },
-  Calibration: { focused: 'settings', unfocused: 'settings-outline' },
-  Profile: { focused: 'person-circle', unfocused: 'person-circle-outline' },
+  Dashboard: {
+    focused: "shield-checkmark",
+    unfocused: "shield-checkmark-outline",
+  },
+  ESP32: { focused: "hardware-chip", unfocused: "hardware-chip-outline" },
+  Alerts: { focused: "notifications", unfocused: "notifications-outline" },
+  Profile: { focused: "person-circle", unfocused: "person-circle-outline" },
 };
 
 function MainTabs() {
   const { isAdmin } = useContext(AuthContext);
-  
+
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
@@ -39,19 +55,22 @@ function MainTabs() {
           backgroundColor: COLORS.surface,
           borderTopWidth: 0,
           ...SHADOWS.lg,
-          height: Platform.OS === 'ios' ? moderateScale(88) : moderateScale(64),
-          paddingBottom: Platform.OS === 'ios' ? moderateScale(24) : moderateScale(8),
+          height: Platform.OS === "ios" ? moderateScale(88) : moderateScale(64),
+          paddingBottom:
+            Platform.OS === "ios" ? moderateScale(24) : moderateScale(8),
           paddingTop: moderateScale(8),
         },
         tabBarLabelStyle: {
           fontSize: moderateScale(11),
-          fontWeight: '600',
+          fontWeight: "600",
           marginTop: moderateScale(2),
         },
         tabBarIcon: ({ focused, color, size }) => {
           const iconSet = TAB_ICON[route.name] || TAB_ICON.Dashboard;
           const iconName = focused ? iconSet.focused : iconSet.unfocused;
-          return <Ionicons name={iconName} size={moderateScale(22)} color={color} />;
+          return (
+            <Ionicons name={iconName} size={moderateScale(22)} color={color} />
+          );
         },
         headerStyle: {
           backgroundColor: COLORS.primaryDark,
@@ -59,50 +78,47 @@ function MainTabs() {
         },
         headerTintColor: COLORS.textInverse,
         headerTitleStyle: {
-          fontWeight: '700',
+          fontWeight: "700",
           fontSize: moderateScale(17),
           letterSpacing: 0.3,
         },
-        headerTitleAlign: 'center',
+        headerTitleAlign: "center",
       })}
     >
       {!isAdmin && (
-        <Tab.Screen 
-          name="Dashboard" 
+        <Tab.Screen
+          name="Dashboard"
           component={DashboardScreen}
           options={{
-            title: 'Elephant Detection',
-            tabBarLabel: 'Dashboard',
+            title: "Elephant Detection",
+            tabBarLabel: "Dashboard",
           }}
         />
       )}
+      <Tab.Screen
+        name="ESP32"
+        component={ESP32Screen}
+        options={{
+          title: "ESP32 Device",
+          tabBarLabel: "ESP32",
+        }}
+      />
       {isAdmin && (
-        <Tab.Screen 
-          name="Alerts" 
+        <Tab.Screen
+          name="Alerts"
           component={FirstAlertsScreen}
           options={{
-            title: 'Pillar Alerts',
-            tabBarLabel: 'Alerts',
+            title: "Pillar Alerts",
+            tabBarLabel: "Alerts",
           }}
         />
       )}
-      {isAdmin && (
-        <Tab.Screen 
-          name="Calibration" 
-          component={CalibrationScreen}
-          options={{
-            title: 'Calibration & Pillars',
-            tabBarLabel: 'Calibrate',
-            headerShown: false,
-          }}
-        />
-      )}
-      <Tab.Screen 
-        name="Profile" 
+      <Tab.Screen
+        name="Profile"
         component={ProfileScreen}
         options={{
-          title: 'My Profile',
-          tabBarLabel: 'Profile',
+          title: "My Profile",
+          tabBarLabel: "Profile",
         }}
       />
     </Tab.Navigator>
@@ -167,15 +183,15 @@ export default function App() {
 const styles = StyleSheet.create({
   loadingContainer: {
     flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     backgroundColor: COLORS.background,
   },
   loadingCard: {
-    alignItems: 'center',
+    alignItems: "center",
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.xl,
-    padding: SPACING['2xl'],
+    padding: SPACING["2xl"],
     ...SHADOWS.lg,
   },
   loadingText: {

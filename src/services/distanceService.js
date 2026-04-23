@@ -1,20 +1,14 @@
 import locationService from "./locationService";
-import esp32Service from "./esp32Service";
-import pillarService from "./PillarService";
-import calibrationService from "./CalibrationService";
+import { haversineDistance } from "../utils/haversine";
 
 class DistanceService {
   constructor() {
     this.distance = null;
-    this.trackDistance = null;
-    this.straightDistance = null;
-    this.nearestPillar = null;
-    this.allPillars = [];
     this.elephantLocation = null;
     this.trainLocation = null;
-    this.calculationInterval = null;
     this.listeners = [];
     this.isActive = false;
+    this.locationWatchStarted = false;
   }
 
   /**
@@ -32,144 +26,87 @@ class DistanceService {
 
   /**
    * Notify all listeners of distance update
-   * Passes: distance, trainLocation, elephantLocation, nearestPillar, trackDistance, straightDistance, allPillars
    */
   notifyListeners() {
     this.listeners.forEach((listener) =>
-      listener(
-        this.distance,
-        this.trainLocation,
-        this.elephantLocation,
-        this.nearestPillar,
-        this.trackDistance,
-        this.straightDistance,
-        this.allPillars,
-      ),
+      listener(this.distance, this.trainLocation, this.elephantLocation),
     );
   }
 
   /**
-   * Start distance calculation
-   * @param {object} elephantLocation - Elephant GPS coordinates {latitude, longitude}
+   * Validate GPS coordinates are within valid ranges and non-zero
+   */
+  _isValidGPS(lat, lon) {
+    if (lat == null || lon == null) return false;
+    if (lat === 0 && lon === 0) return false;
+    if (lat < -90 || lat > 90) return false;
+    if (lon < -180 || lon > 180) return false;
+    if (isNaN(lat) || isNaN(lon)) return false;
+    return true;
+  }
+
+  /**
+   * Calculate distance between phone GPS and pillar GPS using Haversine
+   */
+  calculateHaversineDistance() {
+    if (!this.trainLocation || !this.elephantLocation) return;
+
+    const phoneLat = this.trainLocation.latitude;
+    const phoneLon = this.trainLocation.longitude;
+    const pillarLat = this.elephantLocation.lat ?? this.elephantLocation.latitude;
+    const pillarLon = this.elephantLocation.lon ?? this.elephantLocation.longitude;
+
+    if (!this._isValidGPS(phoneLat, phoneLon) || !this._isValidGPS(pillarLat, pillarLon)) return;
+
+    this.distance = haversineDistance(phoneLat, phoneLon, pillarLat, pillarLon);
+  }
+
+  /**
+   * Update phone GPS and recalculate distance
+   * @param {object} location - Phone GPS {latitude, longitude, accuracy}
+   */
+  updateTrainLocation(location) {
+    if (!location) return;
+    this.trainLocation = location;
+    if (this.isActive && this.elephantLocation) {
+      this.calculateHaversineDistance();
+      this.notifyListeners();
+    }
+  }
+
+  /**
+   * Start distance tracking
+   * @param {object} elephantLocation - Elephant/pillar GPS coordinates {lat, lon} or {latitude, longitude}
    */
   startCalculation(elephantLocation) {
-    if (
-      !elephantLocation ||
-      !elephantLocation.latitude ||
-      !elephantLocation.longitude
-    ) {
-      return;
-    }
+    if (!elephantLocation) return;
+
+    const lat = elephantLocation.lat ?? elephantLocation.latitude;
+    const lon = elephantLocation.lon ?? elephantLocation.longitude;
+    if (lat == null || lon == null) return;
 
     this.elephantLocation = elephantLocation;
     this.isActive = true;
 
-    // Get initial location
+    // Get initial location and calculate distance
     locationService.getCurrentLocation().then((location) => {
       if (location) {
         this.trainLocation = location;
-        this.calculatePillarDistances();
+        this.calculateHaversineDistance();
+        this.notifyListeners();
       }
     });
 
-    // Watch location changes and calculate distance every 5 seconds
-    locationService.watchLocation((location) => {
-      if (location) {
-        this.trainLocation = location;
-        this.calculatePillarDistances();
-      }
-    }, 5000);
-
-    // Also calculate on interval to ensure updates every 5 seconds
-    this.calculationInterval = setInterval(() => {
-      if (this.isActive && this.trainLocation) {
-        // App-side straight-line distance calculation removed.
-        // Only use ESP32/pillar-based distances now.
-        this.calculatePillarDistances();
-      }
-    }, 5000);
-  }
-
-  /**
-   * Calculate distance to elephant using Haversine formula
-   */
-  calculateDistance() {
-    // Local app straight-line distance calculation has been removed.
-    // Keep a placeholder for backward compatibility; distance will be null.
-    this.distance = null;
-    this.notifyListeners();
-  }
-
-  /**
-   * Calculate distances to pillars using ESP32 track path calculation
-   */
-  async calculatePillarDistances() {
-    if (!this.trainLocation) {
-      return;
-    }
-
-    // Skip if not actively tracking (no elephant detected)
-    if (!this.isActive || !this.elephantLocation) {
-      return;
-    }
-
-    // Skip if calibration is active
-    if (calibrationService.isCalibrationActive()) {
-      return;
-    }
-
-    // Skip if no pillars exist (prevents unnecessary GPS requests)
-    const pillars = await pillarService.getPillars();
-    if (!pillars || pillars.length === 0) {
-      return;
-    }
-
-    try {
-      const response = await pillarService.calculateDistances(
-        this.trainLocation.latitude,
-        this.trainLocation.longitude,
-      );
-
-      if (response.status === "success") {
-        this.nearestPillar = response.nearestPillar;
-        this.trackDistance = response.nearestPillar?.trackDistance;
-        this.straightDistance = response.nearestPillar?.straightDistance;
-        this.allPillars = response.allPillars || [];
-
-        // Process ESP32 response data for dashboard
-        if (response.elephantDetected && response.distance) {
-          // Create esp32Data object with the distance info
-          const esp32Data = {
-            elephantDetected: response.elephantDetected,
-            elephantLocation: response.elephantLocation,
-            distance: response.distance,
-            status: response.status,
-          };
-
-          // Notify ESP32 service to update listeners with distance data
-          esp32Service.processData(esp32Data);
-        } else if (response.elephantDetected === false) {
-          // No elephant detected - send clear signal
-          const esp32Data = {
-            elephantDetected: false,
-            elephantLeft: true,
-            message: response.message || "No elephant detected",
-            status: response.status,
-          };
-
-          // Notify ESP32 service to clear elephant data
-          esp32Service.processData(esp32Data);
+    // Start watching location for continuous updates
+    if (!this.locationWatchStarted) {
+      this.locationWatchStarted = true;
+      locationService.watchLocation((location) => {
+        if (location && this.isActive) {
+          this.trainLocation = location;
+          this.calculateHaversineDistance();
+          this.notifyListeners();
         }
-
-        this.notifyListeners();
-      }
-    } catch (error) {
-      // Silently handle "no pillars" error - it's expected when pillars haven't been added yet
-      if (error.message && error.message.includes("No pillars found")) {
-        // Don't log this error - it's normal when no pillars exist
-        return;
-      }
-      // Continue with basic elephant distance calculation even if pillar calc fails
+      }, 3000);
     }
   }
 
@@ -179,56 +116,22 @@ class DistanceService {
    */
   stopCalculation(clearData = false) {
     this.isActive = false;
-    locationService.stopWatching();
-    if (this.calculationInterval) {
-      clearInterval(this.calculationInterval);
-      this.calculationInterval = null;
-    }
-    // Only clear data if explicitly requested (e.g., when elephant leaves)
     if (clearData) {
       this.distance = null;
       this.elephantLocation = null;
-      this.trackDistance = null;
-      this.straightDistance = null;
-      this.nearestPillar = null;
-      this.allPillars = [];
+    }
+    if (this.locationWatchStarted) {
+      locationService.stopWatching();
+      this.locationWatchStarted = false;
     }
     this.notifyListeners();
   }
 
   /**
-   * Get current distance to elephant
+   * Get current distance (km)
    */
   getCurrentDistance() {
     return this.distance;
-  }
-
-  /**
-   * Get track distance to nearest pillar
-   */
-  getTrackDistance() {
-    return this.trackDistance;
-  }
-
-  /**
-   * Get straight-line distance to nearest pillar
-   */
-  getStraightDistance() {
-    return this.straightDistance;
-  }
-
-  /**
-   * Get nearest pillar information
-   */
-  getNearestPillar() {
-    return this.nearestPillar;
-  }
-
-  /**
-   * Get all pillars with distances
-   */
-  getAllPillars() {
-    return this.allPillars;
   }
 
   /**

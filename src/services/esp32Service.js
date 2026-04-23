@@ -1,7 +1,7 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
-const ESP32_DATA_KEY = 'esp32_data';
-const ESP32_ALERTS_KEY = 'esp32_alerts';
+const ESP32_DATA_KEY = "esp32_data";
+const ESP32_ALERTS_KEY = "esp32_alerts";
 
 class ESP32Service {
   constructor() {
@@ -15,7 +15,9 @@ class ESP32Service {
   addListener(callback) {
     this.listeners.push(callback);
     return () => {
-      this.listeners = this.listeners.filter((listener) => listener !== callback);
+      this.listeners = this.listeners.filter(
+        (listener) => listener !== callback,
+      );
     };
   }
 
@@ -35,8 +37,7 @@ class ESP32Service {
     try {
       await AsyncStorage.setItem(ESP32_DATA_KEY, JSON.stringify(data));
       await this.addAlert(data);
-    } catch (error) {
-    }
+    } catch (error) {}
   }
 
   /**
@@ -63,9 +64,11 @@ class ESP32Service {
       });
       // Keep only last 50 alerts
       const limitedAlerts = alerts.slice(0, 50);
-      await AsyncStorage.setItem(ESP32_ALERTS_KEY, JSON.stringify(limitedAlerts));
-    } catch (error) {
-    }
+      await AsyncStorage.setItem(
+        ESP32_ALERTS_KEY,
+        JSON.stringify(limitedAlerts),
+      );
+    } catch (error) {}
   }
 
   /**
@@ -97,44 +100,79 @@ class ESP32Service {
 
   /**
    * Send GPS coordinates to ESP32 and get pillar distances
+   * Includes retry with backoff for reliability
    * @param {string} esp32Ip - ESP32 IP address
    * @param {number} latitude - Train latitude
    * @param {number} longitude - Train longitude
+   * @param {number} accuracy - GPS accuracy in meters
    * @returns {Promise<object>} Response with nearest pillar and distances
    */
-  async sendGPS(esp32Ip, latitude, longitude) {
-    try {
-      const response = await fetch(`http://${esp32Ip}/gps`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ lat: latitude, lon: longitude }),
-        timeout: 5000,
-      });
+  async sendGPS(esp32Ip, latitude, longitude, accuracy) {
+    const MAX_RETRIES = 2;
+    const TIMEOUT_MS = 5000;
+    let lastError = null;
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        
-        // Silently handle "no pillars" error - it's expected
-        if (errorText.includes('No pillars found')) {
-          throw new Error(`No pillars found`);
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
+      try {
+        const response = await fetch(`http://${esp32Ip}/gps`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ lat: latitude, lon: longitude, accuracy: accuracy || 0 }),
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text();
+
+          // Silently handle "no pillars" error - it's expected
+          if (errorText.includes("No pillars found")) {
+            throw new Error(`No pillars found`);
+          }
+
+          throw new Error(
+            `HTTP error! status: ${response.status}, body: ${errorText}`,
+          );
         }
-        
-        throw new Error(`HTTP error! status: ${response.status}, body: ${errorText}`);
-      }
 
-      const data = await response.json();
-      return data;
-    } catch (error) {
-      // Don't log "no pillars" error - it's expected
-      if (!error.message.includes('No pillars found')) {
+        const data = await response.json();
+
+        // Validate response has expected structure
+        if (data && typeof data === 'object' && data.status) {
+          return data;
+        }
+        throw new Error("Invalid response structure from ESP32");
+      } catch (error) {
+        clearTimeout(timeoutId);
+        lastError = error;
+
+        // Don't retry on expected errors
+        if (error.message.includes("No pillars found") ||
+            error.message.includes("Invalid GPS") ||
+            error.message.includes("GPS accuracy too poor")) {
+          throw error;
+        }
+
+        // Retry on timeout or network errors
+        if (attempt < MAX_RETRIES) {
+          await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+          continue;
+        }
+
+        if (error.name === "AbortError") {
+          throw new Error("ESP32 request timed out");
+        }
+        throw error;
+      } finally {
+        clearTimeout(timeoutId);
       }
-      throw error;
     }
-  }
 
-  
+    throw lastError || new Error("ESP32 sendGPS failed after retries");
+  }
 
   /**
    * Get ESP32 status
@@ -142,240 +180,31 @@ class ESP32Service {
    * @returns {Promise<object>} Status information
    */
   async getStatus(esp32Ip) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
     try {
-      const response = await fetch(`http://${esp32Ip}/status`, { timeout: 5000 });
-      
+      const response = await fetch(`http://${esp32Ip}/status`, {
+        signal: controller.signal,
+      });
+
       if (!response.ok) {
         const errorText = await response.text();
-        throw new Error(`HTTP error! status: ${response.status}, body: ${errorText}`);
+        throw new Error(
+          `HTTP error! status: ${response.status}, body: ${errorText}`,
+        );
       }
-      
+
       const data = await response.json();
       return data;
     } catch (error) {
-      throw error;
-    }
-  }
-
-  /**
-   * Get all pillars from ESP32
-   * @param {string} esp32Ip - ESP32 IP address
-   * @returns {Promise<object>} Pillars data
-   */
-  async getPillars(esp32Ip) {
-    try {
-      const response = await fetch(`http://${esp32Ip}/pillars`);
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+      if (error.name === "AbortError") {
+        throw new Error("ESP32 status request timed out");
       }
-      return await response.json();
-    } catch (error) {
       throw error;
-    }
-  }
-
-  /**
-   * Get all waypoints from ESP32
-   * @param {string} esp32Ip - ESP32 IP address
-   * @returns {Promise<object>} Waypoints data
-   */
-  async getWaypoints(esp32Ip) {
-    try {
-      const response = await fetch(`http://${esp32Ip}/waypoints`);
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      return await response.json();
-    } catch (error) {
-      throw error;
-    }
-  }
-
-  /**
-   * Bulk import pillars and waypoints to ESP32
-   * @param {string} esp32Ip - ESP32 IP address
-   * @param {array} data - Array of data rows with pillars and waypoints
-   * @returns {Promise<object>} Import result
-   */
-  async bulkImport(esp32Ip, data) {
-    try {
-      const response = await fetch(`http://${esp32Ip}/import`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ data }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      throw error;
-    }
-  }
-
-  /**
-   * Clear all data from ESP32
-   * @param {string} esp32Ip - ESP32 IP address
-   * @returns {Promise<object>} Clear result
-   */
-  async clearAll(esp32Ip) {
-    try {
-      const response = await fetch(`http://${esp32Ip}/clear`, {
-        method: 'POST',
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      throw error;
-    }
-  }
-
-  /**
-   * Add a single pillar to ESP32
-   * @param {string} esp32Ip - ESP32 IP address
-   * @param {string} name - Pillar name
-   * @param {number} lat - Latitude
-   * @param {number} lon - Longitude
-   * @returns {Promise<object>} Add result
-   */
-  async addPillar(esp32Ip, name, lat, lon) {
-    try {
-      const response = await fetch(`http://${esp32Ip}/pillar/add`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ name, lat, lon }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      throw error;
-    }
-  }
-
-  /**
-   * Add a single waypoint to ESP32
-   * @param {string} esp32Ip - ESP32 IP address
-   * @param {string} pillarId - Pillar ID
-   * @param {number} lat - Latitude
-   * @param {number} lon - Longitude
-   * @param {number} distanceFromPillar - Distance from pillar in meters
-   * @param {string} description - Description
-   * @returns {Promise<object>} Add result
-   */
-  async addWaypoint(esp32Ip, pillarId, lat, lon, distanceFromPillar, description = '') {
-    try {
-      const response = await fetch(`http://${esp32Ip}/waypoint/add`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ pillarId, lat, lon, distanceFromPillar, description }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      throw error;
-    }
-  }
-
-  /**
-   * Update a waypoint
-   * @param {string} esp32Ip - ESP32 IP address
-   * @param {number} waypointId - Waypoint ID
-   * @param {object} updates - Updates object {distanceFromPillar, description}
-   * @returns {Promise<object>} Update result
-   */
-  async updateWaypoint(esp32Ip, waypointId, updates) {
-    try {
-      const response = await fetch(`http://${esp32Ip}/waypoint/update`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ id: waypointId, ...updates }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      throw error;
-    }
-  }
-
-  /**
-   * Delete a pillar
-   * @param {string} esp32Ip - ESP32 IP address
-   * @param {string} pillarId - Pillar ID
-   * @returns {Promise<object>} Delete result
-   */
-  async deletePillar(esp32Ip, pillarId) {
-    try {
-      const response = await fetch(`http://${esp32Ip}/pillar/delete`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ id: pillarId }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      throw error;
-    }
-  }
-
-  /**
-   * Delete a waypoint
-   * @param {string} esp32Ip - ESP32 IP address
-   * @param {number} waypointId - Waypoint ID
-   * @returns {Promise<object>} Delete result
-   */
-  async deleteWaypoint(esp32Ip, waypointId) {
-    try {
-      const response = await fetch(`http://${esp32Ip}/waypoint/delete`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ id: waypointId }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      throw error;
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 }
 
 export default new ESP32Service();
-
- 
